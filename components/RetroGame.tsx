@@ -15,6 +15,7 @@ import {
   WIN_ART,
 } from "@/lib/ascii";
 import { randomName } from "@/lib/game";
+import { CHARS, CHAR_ORDER } from "@/lib/game";
 import type { Action, Fighter, LogEntry } from "@/lib/game";
 import { useGame } from "@/lib/useGame";
 
@@ -64,22 +65,21 @@ function Row({ label, value }: { label: string; value: string | number }) {
   );
 }
 
-function StatTable({ title, fighter, skills }: { title: string; fighter: Fighter; skills?: string[] }) {
+function StatTable({ title, fighter }: { title: string; fighter: Fighter }) {
   return (
     <div className="retro-box">
       <p className="retro-center retro-red">[ {title} ]</p>
       <Row label="NAME:" value={fighter.name} />
+      <Row label="CLASS:" value={fighter.title} />
       <Row label="HEALTH:" value={fighter.maxHp} />
       <Row label="MANA:" value={fighter.maxMp} />
       <Row label="STRENGHT:" value={fighter.str} />
       <Row label="AGILITY:" value={fighter.agi} />
       <Row label="INTELLIGENCE:" value={fighter.int} />
       <Row label="VITALITY:" value={fighter.vit} />
-      {skills ? (
-        skills.map((s, i) => <Row key={s} label={i === 0 ? "SKILLS:" : ""} value={`[${i + 1}] ${s}`} />)
-      ) : (
-        <Row label="SKILL:" value={fighter.skillName} />
-      )}
+      {fighter.skills.map((s, i) => (
+        <Row key={s} label={i === 0 ? "SKILLS:" : ""} value={`[${i + 1}] ${s}`} />
+      ))}
     </div>
   );
 }
@@ -135,6 +135,10 @@ export default function RetroGame() {
         case "start":
           if (k === "1") act({ type: "NAV", screen: "naming" });
           if (k === "2") act({ type: "NAV", screen: "title" });
+          break;
+        case "select":
+          if (k >= "1" && k <= String(CHAR_ORDER.length)) act({ type: "SELECT_CHAR", id: CHAR_ORDER[Number(k) - 1] });
+          if (k === String(CHAR_ORDER.length + 1)) act({ type: "NAV", screen: "naming" });
           break;
         case "battlemenu":
           if (k === "1") act({ type: "ROLL_ENEMY" });
@@ -262,11 +266,45 @@ export default function RetroGame() {
           </>
         );
 
+      case "select": {
+        return (
+          <>
+            <p className="retro-center retro-red">===============[ CHOOSE FIGHTER ]===============</p>
+            {CHAR_ORDER.map((id, i) => {
+              const c = CHARS[id];
+              const { str, agi, int, vit } = c.stats;
+              return (
+                <div key={id} className="retro-box">
+                  <p className="retro-red">
+                    [{i + 1}] {c.title}
+                  </p>
+                  <p className="retro-dim">{c.tagline}</p>
+                  <p>
+                    STR {str} AGI {agi} INT {int} VIT {vit}
+                  </p>
+                </div>
+              );
+            })}
+            <Menu
+              items={[
+                ...CHAR_ORDER.map((id, i) => ({
+                  key: String(i + 1),
+                  label: CHARS[id].title,
+                  onSelect: () => dispatch({ type: "SELECT_CHAR", id }),
+                })),
+                { key: String(CHAR_ORDER.length + 1), label: "BACK", onSelect: () => dispatch({ type: "NAV", screen: "naming" }) },
+              ]}
+            />
+            <Prompt />
+          </>
+        );
+      }
+
       case "battlemenu":
         return player ? (
           <>
             <p className="retro-center retro-red">===============[ BATTLE MENU ]===============</p>
-            <StatTable title="PLAYER STATS" fighter={player} skills={player.skills} />
+            <StatTable title="PLAYER STATS" fighter={player} />
             <Menu
               items={[
                 { key: "1", label: "ARENA", onSelect: () => dispatch({ type: "ROLL_ENEMY" }) },

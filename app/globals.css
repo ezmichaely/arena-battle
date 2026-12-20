@@ -1395,3 +1395,31 @@ button {
     overflow-wrap: anywhere;
   }
 }
+
+/* fighter select (modern) */
+.modern-select-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+.modern-select-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  min-height: 44px;
+}
+.modern-select-card:hover,
+.modern-select-card:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.modern-select-card small {
+  opacity: 0.7;
+}

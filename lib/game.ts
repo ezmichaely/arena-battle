@@ -1,6 +1,6 @@
 // Arena Battle game engine.
-// Faithful port of ARENA BATTLE (YUCOR).cpp: same stats, same formulas,
-// same flow. Original quirks that were clearly bugs are fixed and marked.
+// Ported from ARENA BATTLE (YUCOR).cpp, then rebalanced for the web: every
+// fighter is playable, and each stat does one job (see "stats" below).
 
 export type Tone = "system" | "player" | "enemy" | "crit" | "miss" | "skill" | "error";
 
@@ -16,8 +16,15 @@ export type HitEvent = {
   label: string;
 };
 
+export type CharId = "vanguard" | "fist" | "mirage" | "duel";
+
 export type Fighter = {
+  id: CharId;
+  /** Display name: the typed name for the player, the class title for enemies. */
   name: string;
+  /** Class title, e.g. "FIST MASTER". */
+  title: string;
+  emblem: string;
   hp: number;
   maxHp: number;
   mp: number;
@@ -26,23 +33,20 @@ export type Fighter = {
   agi: number;
   int: number;
   vit: number;
-  dmg1: number;
-  dmg2: number;
-  dmg3: number;
-  skillName: string;
+  /** Skill names, for display. */
+  skills: string[];
 };
 
-export type Player = Fighter & { skills: string[] };
-
-export type EnemyId = "fist" | "mirage" | "duel";
-
-export type Enemy = Fighter & { id: EnemyId; emblem: string };
+export type Player = Fighter;
+export type Enemy = Fighter;
+export type EnemyId = CharId;
 
 export type Screen =
   | "title"
   | "credits"
   | "start"
   | "naming"
+  | "select"
   | "battlemenu"
   | "arena"
   | "intro"
@@ -56,6 +60,7 @@ export type IntroStage = "vs" | "start" | "3" | "2" | "1" | "fight";
 
 export type GameState = {
   screen: Screen;
+  pendingName: string | null;
   player: Player | null;
   enemy: Enemy | null;
   log: LogEntry[];
@@ -71,6 +76,7 @@ export type Action =
   | { type: "EXIT" }
   | { type: "BACK_TO_TITLE" }
   | { type: "SUBMIT_NAME"; name: string }
+  | { type: "SELECT_CHAR"; id: CharId }
   | { type: "ROLL_ENEMY" }
   | { type: "DECLINE_FIGHT" }
   | { type: "ACCEPT_FIGHT" }
@@ -88,140 +94,147 @@ const rnd = (n: number) => Math.floor(Math.random() * n); // C++ rand() % n
 const roll100 = () => 1 + rnd(100);
 
 // ---------------------------------------------------------------- stats
+//
+// STR  -> physical damage
+// AGI  -> accuracy (fewer misses) and crit chance
+// INT  -> max MP together with AGI; skills that scale on INT hit hardest
+// VIT  -> max HP
+// Skills have a flat MP cost, so casting is a real trade-off per skill.
 
-export const PLAYER_STATS = { str: 27, agi: 26, int: 23, vit: 25 };
+type StatKey = "str" | "agi" | "int" | "vit";
+type Stats = Record<StatKey, number>;
 
-export const PLAYER_SKILLS = ["CLEAVING STRIKE", "ASSASSINATE", "ENFLAME"] as const;
-
-// MP cost of a skill: int MP -= 2.5 * inte (C++ truncates toward zero)
-export const skillCost = (f: Fighter) => Math.trunc(2.5 * f.int);
-
-const derive = (str: number, agi: number, int: number, vit: number) => ({
-  maxHp: 5 * (str + vit),
-  maxMp: 5 * (agi + int),
-  dmg1: Math.trunc((str + int + agi + vit) / 4),
-  dmg3: Math.trunc((str + int + agi) / 3),
-});
-
-export function makePlayer(name: string): Player {
-  const { str, agi, int, vit } = PLAYER_STATS;
-  const d = derive(str, agi, int, vit);
-  const dmg2 = Math.trunc((str + int + agi + vit) / 4);
-  return {
-    name,
-    hp: d.maxHp,
-    maxHp: d.maxHp,
-    mp: d.maxMp,
-    maxMp: d.maxMp,
-    str, agi, int, vit,
-    dmg1: d.dmg1,
-    dmg2,
-    dmg3: d.dmg3,
-    skillName: PLAYER_SKILLS[0],
-    skills: [...PLAYER_SKILLS],
-  };
-}
-
-type EnemyDef = {
+type SkillDef = {
   name: string;
-  emblem: string;
-  str: number;
-  agi: number;
-  int: number;
-  vit: number;
-  skill: string;
-  // The original used a different dmg2 formula per enemy; preserved exactly.
-  dmg2: (s: { str: number; agi: number; int: number; vit: number }) => number;
+  stat: StatKey;
+  /** Multiplier on the scaling stat. */
+  power: number;
+  /** Random bonus, 0..spread. */
+  spread: number;
+  /** Flat MP cost. */
+  cost: number;
 };
 
-const ENEMY_DEFS: Record<EnemyId, EnemyDef> = {
+type CharDef = {
+  title: string;
+  emblem: string;
+  tagline: string;
+  stats: Stats;
+  skills: SkillDef[];
+};
+
+export const CHAR_ORDER: CharId[] = ["vanguard", "fist", "mirage", "duel"];
+
+export const CHARS: Record<CharId, CharDef> = {
+  vanguard: {
+    title: "VANGUARD",
+    emblem: "🛡️",
+    tagline: "Balanced. The original challenger.",
+    stats: { str: 27, agi: 26, int: 23, vit: 25 },
+    skills: [
+      { name: "CLEAVING STRIKE", stat: "str", power: 1.3, spread: 10, cost: 55 },
+      { name: "ASSASSINATE", stat: "agi", power: 1.1, spread: 18, cost: 45 },
+      { name: "ENFLAME", stat: "int", power: 1.4, spread: 8, cost: 60 },
+    ],
+  },
   fist: {
-    name: "FIST MASTER",
+    title: "FIST MASTER",
     emblem: "🥊",
-    str: 32, agi: 27, int: 25, vit: 20,
-    skill: "CHAIN DRIVE",
-    dmg2: ({ str, int, vit }) => Math.trunc((str + int + vit) / 3),
+    tagline: "Fists only. No mercy.",
+    stats: { str: 31, agi: 24, int: 20, vit: 22 },
+    skills: [
+      { name: "CHAIN DRIVE", stat: "str", power: 1.2, spread: 12, cost: 50 },
+      { name: "SHATTER", stat: "str", power: 1.6, spread: 6, cost: 70 },
+      { name: "KNUCKLE BARRAGE", stat: "agi", power: 1.0, spread: 20, cost: 40 },
+    ],
   },
   mirage: {
-    name: "MIRAGE LANCER",
+    title: "MIRAGE LANCER",
     emblem: "🗡️",
-    str: 30, agi: 30, int: 25, vit: 24,
-    skill: "HARSH STRIKE",
-    dmg2: ({ str, agi, vit }) => Math.trunc((str + agi + vit) / 3),
+    tagline: "You can't hit what you can't see.",
+    stats: { str: 23, agi: 33, int: 24, vit: 24 },
+    skills: [
+      { name: "HARSH STRIKE", stat: "agi", power: 1.2, spread: 12, cost: 50 },
+      { name: "PHANTOM THRUST", stat: "agi", power: 1.0, spread: 22, cost: 40 },
+      { name: "MIRAGE VEIL", stat: "int", power: 1.5, spread: 6, cost: 60 },
+    ],
   },
   duel: {
-    name: "DUEL MASTER",
+    title: "DUEL MASTER",
     emblem: "⚔️",
-    str: 26, agi: 26, int: 26, vit: 16,
-    skill: "POWER SLASH",
-    dmg2: ({ int, agi, vit }) => Math.trunc((int + agi + vit) / 3),
+    tagline: "One blade. One winner.",
+    stats: { str: 23, agi: 25, int: 33, vit: 23 },
+    skills: [
+      { name: "POWER SLASH", stat: "str", power: 1.4, spread: 10, cost: 45 },
+      { name: "ARCANE RIPOSTE", stat: "int", power: 1.3, spread: 12, cost: 35 },
+      { name: "FINAL DUEL", stat: "int", power: 1.9, spread: 8, cost: 65 },
+    ],
   },
 };
 
-export const ENEMY_ORDER: EnemyId[] = ["fist", "mirage", "duel"];
+const CRIT_MULT = 2.2;
 
-export function makeEnemy(id: EnemyId): Enemy {
-  const def = ENEMY_DEFS[id];
-  const { str, agi, int, vit } = def;
-  const d = derive(str, agi, int, vit);
-  const dmg2 = def.dmg2({ str, agi, int, vit });
+export function makeFighter(id: CharId, name?: string): Fighter {
+  const def = CHARS[id];
+  const { str, agi, int, vit } = def.stats;
+  const maxHp = 9 * vit + 40;
+  const maxMp = 5 * (agi + int);
   return {
     id,
-    name: def.name,
+    name: name ?? def.title,
+    title: def.title,
     emblem: def.emblem,
-    hp: d.maxHp,
-    maxHp: d.maxHp,
-    mp: d.maxMp,
-    maxMp: d.maxMp,
+    hp: maxHp,
+    maxHp,
+    mp: maxMp,
+    maxMp,
     str, agi, int, vit,
-    dmg1: d.dmg1,
-    dmg2,
-    dmg3: d.dmg3,
-    skillName: def.skill,
+    skills: def.skills.map((s) => s.name),
   };
 }
+
+const skillDefs = (f: Fighter) => CHARS[f.id].skills;
 
 // ---------------------------------------------------------------- damage
 
-const physicalBase = (f: Fighter) => Math.trunc((f.dmg2 + f.dmg3) / 2);
+const physicalBase = (f: Fighter) => Math.trunc(0.9 * f.str);
 
-export function playerPhysical(p: Player): { dmg: number; kind: HitKind; label: string } {
+type Move = { dmg: number; kind: HitKind; label: string };
+
+export function physicalAttack(f: Fighter): Move {
+  const missPct = Math.max(5, 40 - f.agi);
+  const critPct = Math.max(5, f.agi - 6);
   const roll = roll100();
-  const base = physicalBase(p);
-  if (roll <= 40) return { dmg: base, kind: "normal", label: "NORMAL HIT" };
-  if (roll <= 60) return { dmg: 2 * base, kind: "double", label: "DOUBLE HIT" };
-  if (roll <= 80) return { dmg: Math.trunc(2.2 * base), kind: "crit", label: "CRITICAL STRIKE" };
-  return { dmg: 0, kind: "miss", label: "MISS" };
+  const base = physicalBase(f);
+  if (roll <= missPct) return { dmg: 0, kind: "miss", label: "MISS" };
+  if (roll <= missPct + critPct) return { dmg: Math.trunc(CRIT_MULT * base), kind: "crit", label: "CRITICAL STRIKE" };
+  if (roll <= missPct + critPct + 20) return { dmg: 2 * base, kind: "double", label: "DOUBLE HIT" };
+  return { dmg: base, kind: "normal", label: "NORMAL HIT" };
 }
 
-export function playerSkill(p: Player): { dmg: number; name: string } {
-  const idx = rnd(3);
-  const name = PLAYER_SKILLS[idx];
-  const stat = idx === 0 ? p.str : idx === 1 ? p.agi : p.int;
-  return { dmg: stat + rnd(p.dmg3), name };
+const affordable = (f: Fighter) => skillDefs(f).filter((s) => s.cost <= f.mp);
+
+function castSkill(f: Fighter, def: SkillDef): Move {
+  return { dmg: Math.trunc(def.power * f[def.stat]) + rnd(def.spread + 1), kind: "skill", label: def.name };
 }
 
-function enemyMove(e: Enemy): { dmg: number; kind: HitKind; label: string } {
-  for (let guard = 0; guard < 50; guard++) {
-    const roll = roll100();
-    if (roll <= 40) {
-      // Original: OUT of MANA -> retry the whole enemy turn.
-      if (e.mp < e.int) continue;
-      return { dmg: e.dmg1 + rnd(e.dmg2), kind: "skill", label: e.skillName };
+/** Enemy AI: 40% of turns try a skill it can afford, otherwise swing. */
+function enemyMove(e: Fighter): Move & { cost: number } {
+  if (roll100() <= 40) {
+    const pool = affordable(e);
+    if (pool.length) {
+      const def = pool[rnd(pool.length)];
+      return { ...castSkill(e, def), cost: def.cost };
     }
-    const base = physicalBase(e);
-    if (roll <= 55) return { dmg: 0, kind: "miss", label: "MISS" };
-    if (roll <= 70) return { dmg: Math.trunc(2.4 * base), kind: "crit", label: "CRITICAL STRIKE" };
-    if (roll <= 85) return { dmg: 2 * base, kind: "double", label: "DOUBLE HIT" };
-    return { dmg: base, kind: "normal", label: "NORMAL HIT" };
   }
-  return { dmg: physicalBase(e), kind: "normal", label: "NORMAL HIT" };
+  return { ...physicalAttack(e), cost: 0 };
 }
 
 // ---------------------------------------------------------------- state
 
 export const initialState: GameState = {
   screen: "title",
+  pendingName: null,
   player: null,
   enemy: null,
   log: [],
@@ -255,6 +268,12 @@ const clone = (s: GameState): GameState => ({
 
 const clampHp = (hp: number) => Math.max(0, hp);
 
+function rollEnemy(s: GameState) {
+  const pool = CHAR_ORDER.filter((id) => id !== s.player?.id);
+  s.enemy = makeFighter(pool[rnd(pool.length)]);
+  s.screen = "arena";
+}
+
 export function reducer(state: GameState, action: Action): GameState {
   const s = clone(state);
   s.notice = null;
@@ -277,18 +296,20 @@ export function reducer(state: GameState, action: Action): GameState {
         s.notice = "Name must contains 4-9 characters!";
         return s;
       }
-      s.player = makePlayer(name);
-      s.screen = "battlemenu";
+      s.pendingName = name;
+      s.screen = "select";
       return s;
     }
 
-    case "ROLL_ENEMY":
-    case "DECLINE_FIGHT": {
-      const id = ENEMY_ORDER[rnd(ENEMY_ORDER.length)];
-      s.enemy = makeEnemy(id);
-      s.screen = "arena";
+    case "SELECT_CHAR":
+      s.player = makeFighter(action.id, s.pendingName ?? CHARS[action.id].title);
+      s.screen = "battlemenu";
       return s;
-    }
+
+    case "ROLL_ENEMY":
+    case "DECLINE_FIGHT":
+      rollEnemy(s);
+      return s;
 
     case "ACCEPT_FIGHT":
       s.screen = "intro";
@@ -309,7 +330,7 @@ export function reducer(state: GameState, action: Action): GameState {
 
     case "PLAYER_PHYSICAL": {
       if (!s.player || !s.enemy) return s;
-      const r = playerPhysical(s.player);
+      const r = physicalAttack(s.player);
       s.enemy.hp = clampHp(s.enemy.hp - r.dmg);
       pushHit(s, { target: "enemy", amount: r.dmg, kind: r.kind, label: r.label });
       pushLog(s, [
@@ -331,16 +352,18 @@ export function reducer(state: GameState, action: Action): GameState {
 
     case "PLAYER_SKILL": {
       if (!s.player || !s.enemy) return s;
-      const cost = skillCost(s.player);
-      if (s.player.mp < s.player.int) {
+      // The skill button picks at random, but only among skills you can pay for.
+      const pool = affordable(s.player);
+      if (!pool.length) {
         pushLog(s, [{ text: "OUT OF MANA!", tone: "error" }]);
         return s;
       }
-      const r = playerSkill(s.player);
-      s.player.mp -= cost;
+      const def = pool[rnd(pool.length)];
+      const r = castSkill(s.player, def);
+      s.player.mp -= def.cost;
       s.enemy.hp = clampHp(s.enemy.hp - r.dmg);
-      pushHit(s, { target: "enemy", amount: r.dmg, kind: "skill", label: r.name });
-      pushLog(s, [{ text: `${r.name} executed! ${s.enemy.name} took ${r.dmg} damage.`, tone: "skill" }]);
+      pushHit(s, { target: "enemy", amount: r.dmg, kind: "skill", label: def.name });
+      pushLog(s, [{ text: `${def.name} executed! ${s.enemy.name} took ${r.dmg} damage.`, tone: "skill" }]);
       if (s.enemy.hp < 1) {
         s.screen = "win";
       } else {
@@ -352,7 +375,7 @@ export function reducer(state: GameState, action: Action): GameState {
     case "ENEMY_TURN": {
       if (!s.player || !s.enemy) return s;
       const r = enemyMove(s.enemy);
-      if (r.kind === "skill") s.enemy.mp -= skillCost(s.enemy);
+      s.enemy.mp -= r.cost;
       s.player.hp = clampHp(s.player.hp - r.dmg);
       pushHit(s, { target: "player", amount: r.dmg, kind: r.kind, label: r.label });
       pushLog(s, [
@@ -415,4 +438,11 @@ const NAME_POOL = [
 /** Random default fighter name, always 4-9 characters. */
 export function randomName(): string {
   return NAME_POOL[rnd(NAME_POOL.length)];
+}
+
+/** "35-65" style MP cost range for a fighter's skills, for the UI. */
+export function skillCostRange(f: Fighter): string {
+  const costs = skillDefs(f).map((s) => s.cost);
+  const lo = Math.min(...costs), hi = Math.max(...costs);
+  return lo === hi ? `${lo}` : `${lo}-${hi}`;
 }

@@ -1,16 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { randomName } from "@/lib/game";
-import type { Enemy, EnemyId, Fighter, HitEvent, LogEntry } from "@/lib/game";
+import { CHARS, CHAR_ORDER, randomName, skillCostRange } from "@/lib/game";
+import type { Fighter, HitEvent, LogEntry } from "@/lib/game";
 import { useGame } from "@/lib/useGame";
 
-const TAGLINES: Record<EnemyId, string> = {
-  fist: "Fists only. No mercy.",
-  mirage: "You can't hit what you can't see.",
-  duel: "One blade. One winner.",
-};
 
 const pct = (v: number, max: number) => Math.max(0, Math.min(100, (v / max) * 100));
 
@@ -43,10 +39,10 @@ function FighterPanel({
         </span>
       )}
       <div className="modern-fighter-head">
-        <span className="modern-avatar">{isPlayer ? f.name.slice(0, 1).toUpperCase() : emblem ?? "☠"}</span>
+        <span className="modern-avatar">{emblem ?? f.emblem}</span>
         <div>
           <p className="modern-fighter-name">{f.name}</p>
-          <p className="modern-fighter-role">{isPlayer ? "Challenger" : "Arena Champion"}</p>
+          <p className="modern-fighter-role">{isPlayer ? `Challenger · ${f.title}` : "Arena Champion"}</p>
         </div>
       </div>
 
@@ -71,7 +67,7 @@ function FighterPanel({
         <span>INT {f.int}</span>
         <span>VIT {f.vit}</span>
       </div>
-      <p className="modern-skill">◆ {f.skillName}</p>
+      <p className="modern-skill">◆ {f.skills.join(" · ")}</p>
     </div>
   );
 }
@@ -88,6 +84,7 @@ const TONE_CLASS: Record<LogEntry["tone"], string> = {
 
 export default function ModernGame() {
   const { state, dispatch } = useGame();
+  const router = useRouter();
   const [name, setName] = useState("");
   useEffect(() => {
     if (state.screen === "naming") setName((n) => n || randomName());
@@ -119,7 +116,7 @@ export default function ModernGame() {
               <button type="button" className="modern-btn" onClick={() => dispatch({ type: "NAV", screen: "credits" })}>
                 Credits
               </button>
-              <button type="button" className="modern-btn modern-btn-ghost" onClick={() => dispatch({ type: "EXIT" })}>
+              <button type="button" className="modern-btn modern-btn-ghost" onClick={() => router.push("/")}>
                 Exit
               </button>
             </div>
@@ -155,7 +152,7 @@ export default function ModernGame() {
           <section className="modern-panel modern-center">
             <p className="modern-eyebrow">START MENU</p>
             <h2>Ready to bleed?</h2>
-            <p className="modern-muted">Name your fighter, then pick a challenger from the arena.</p>
+            <p className="modern-muted">Name your fighter, choose a class, then face a challenger.</p>
             <div className="modern-actions">
               <button type="button" className="modern-btn modern-btn-primary" onClick={() => dispatch({ type: "NAV", screen: "naming" })}>
                 Start
@@ -202,6 +199,43 @@ export default function ModernGame() {
           </section>
         );
 
+      case "select":
+        return (
+          <section className="modern-panel modern-center">
+            <p className="modern-eyebrow">CHOOSE YOUR FIGHTER</p>
+            <h2>Who steps into the arena?</h2>
+            <div className="modern-select-grid">
+              {CHAR_ORDER.map((id) => {
+                const c = CHARS[id];
+                const { str, agi, int, vit } = c.stats;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className="modern-card modern-select-card"
+                    onClick={() => dispatch({ type: "SELECT_CHAR", id })}
+                  >
+                    <span className="modern-avatar">{c.emblem}</span>
+                    <b>{c.title}</b>
+                    <small>{c.tagline}</small>
+                    <span className="modern-chips">
+                      <span>STR {str}</span>
+                      <span>AGI {agi}</span>
+                      <span>INT {int}</span>
+                      <span>VIT {vit}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="modern-actions">
+              <button type="button" className="modern-btn modern-btn-ghost" onClick={() => dispatch({ type: "NAV", screen: "naming" })}>
+                Back
+              </button>
+            </div>
+          </section>
+        );
+
       case "battlemenu":
         return player ? (
           <section className="modern-panel">
@@ -237,7 +271,7 @@ export default function ModernGame() {
             <p className="modern-eyebrow">A CHALLENGER APPROACHES</p>
             <div className="modern-emblem">{enemy.emblem}</div>
             <h2 className="modern-challenger-name">{enemy.name}</h2>
-            <p className="modern-muted">{TAGLINES[enemy.id]}</p>
+            <p className="modern-muted">{CHARS[enemy.id].tagline}</p>
             <div className="modern-arena-card">
               <FighterPanel f={enemy} variant="enemy" emblem={enemy.emblem} />
             </div>
@@ -321,7 +355,7 @@ export default function ModernGame() {
                 onClick={() => dispatch({ type: "PLAYER_SKILL" })}
               >
                 <b>Skill Attack</b>
-                <small>random skill · {Math.trunc(2.5 * player.int)} MP</small>
+                <small>random skill · {skillCostRange(player)} MP</small>
               </button>
               <button
                 type="button"
