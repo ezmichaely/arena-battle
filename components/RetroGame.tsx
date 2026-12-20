@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   BATTLE_START_ART,
@@ -13,6 +14,7 @@ import {
   TITLE_ART,
   WIN_ART,
 } from "@/lib/ascii";
+import { randomName } from "@/lib/game";
 import type { Action, Fighter, LogEntry } from "@/lib/game";
 import { useGame } from "@/lib/useGame";
 
@@ -106,7 +108,11 @@ function Log({ entries }: { entries: LogEntry[] }) {
 
 export default function RetroGame() {
   const { state, dispatch } = useGame();
+  const router = useRouter();
   const [name, setName] = useState("");
+  useEffect(() => {
+    if (state.screen === "naming") setName((n) => n || randomName());
+  }, [state.screen]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -121,7 +127,7 @@ export default function RetroGame() {
         case "title":
           if (k === "1") act({ type: "NAV", screen: "start" });
           if (k === "2") act({ type: "NAV", screen: "credits" });
-          if (k === "3") act({ type: "EXIT" });
+          if (k === "3") { e.preventDefault(); router.push("/"); }
           break;
         case "credits":
           if (k === "1" || k === "Escape" || k === "Enter") act({ type: "NAV", screen: "title" });
@@ -161,7 +167,7 @@ export default function RetroGame() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [state.screen, state.turn, dispatch]);
+  }, [state.screen, state.turn, dispatch, router]);
 
   const { player, enemy } = state;
 
@@ -183,7 +189,7 @@ export default function RetroGame() {
               items={[
                 { key: "1", label: "MENU", onSelect: () => dispatch({ type: "NAV", screen: "start" }) },
                 { key: "2", label: "CREDITS", onSelect: () => dispatch({ type: "NAV", screen: "credits" }) },
-                { key: "3", label: "EXIT_GAME", red: true, onSelect: () => dispatch({ type: "EXIT" }) },
+                { key: "3", label: "EXIT_GAME", red: true, onSelect: () => router.push("/") },
               ]}
             />
             <Prompt />
@@ -246,11 +252,12 @@ export default function RetroGame() {
                   onChange={(e) => setName(e.target.value)}
                   maxLength={9}
                   autoFocus
+                  onFocus={(e) => e.currentTarget.select()}
                   aria-label="Character name"
                 />
               </label>
               {state.notice && <p className="retro-red">{state.notice}</p>}
-              <p className="retro-dim">(4-9 characters, then press ENTER)</p>
+              <p className="retro-dim">(random name picked - type to change, then press ENTER)</p>
             </form>
           </>
         );

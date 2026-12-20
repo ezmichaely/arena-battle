@@ -404,3 +404,15 @@ export function reducer(state: GameState, action: Action): GameState {
       return s;
   }
 }
+
+// ---------------------------------------------------------------- names
+
+const NAME_POOL = [
+  "BLAZE", "VIPER", "RAVEN", "TITAN", "GHOST", "STORM", "NOVA", "FALCON",
+  "RONIN", "COBRA", "ZENITH", "HAVOC", "ORION", "REAPER", "SPARTAN", "KRAKEN",
+];
+
+/** Random default fighter name, always 4-9 characters. */
+export function randomName(): string {
+  return NAME_POOL[rnd(NAME_POOL.length)];
+}

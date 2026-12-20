@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { randomName } from "@/lib/game";
 import type { Enemy, EnemyId, Fighter, HitEvent, LogEntry } from "@/lib/game";
 import { useGame } from "@/lib/useGame";
 
@@ -88,6 +89,9 @@ const TONE_CLASS: Record<LogEntry["tone"], string> = {
 export default function ModernGame() {
   const { state, dispatch } = useGame();
   const [name, setName] = useState("");
+  useEffect(() => {
+    if (state.screen === "naming") setName((n) => n || randomName());
+  }, [state.screen]);
   const logRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -179,8 +183,9 @@ export default function ModernGame() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 maxLength={9}
-                placeholder="EZ"
+                placeholder="Your name"
                 autoFocus
+                onFocus={(e) => e.currentTarget.select()}
                 autoComplete="off"
                 autoCapitalize="characters"
                 spellCheck={false}
@@ -188,7 +193,7 @@ export default function ModernGame() {
                 aria-label="Character name"
               />
               <p className={`modern-hint${state.notice ? " is-error" : ""}`}>
-                {state.notice ?? "4-9 characters"}
+                {state.notice ?? "Random name picked. Type to change it (4-9 characters)"}
               </p>
               <button type="submit" className="modern-btn modern-btn-primary" disabled={!name.trim()}>
                 Continue
